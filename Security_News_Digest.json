@@ -1,0 +1,172 @@
+{
+  "name": "01 - Security News Digest Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 8 * * 1-5" }]
+        }
+      },
+      "id": "cron-trigger",
+      "name": "Daily 8am Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://feeds.feedburner.com/TheHackersNews",
+        "options": {}
+      },
+      "id": "rss-thn",
+      "name": "RSS: The Hacker News",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [460, 180]
+    },
+    {
+      "parameters": {
+        "url": "https://krebsonsecurity.com/feed/",
+        "options": {}
+      },
+      "id": "rss-krebs",
+      "name": "RSS: Krebs on Security",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://www.cisa.gov/news.xml",
+        "options": {}
+      },
+      "id": "rss-cisa",
+      "name": "RSS: CISA Alerts",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [460, 420]
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "merge-feeds",
+      "name": "Merge All Feeds",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false },
+          "conditions": [
+            {
+              "id": "keyword-filter",
+              "leftValue": "={{ $json.title + ' ' + $json.contentSnippet }}",
+              "rightValue": "ransomware|CVE|phishing|breach|malware|vulnerability|exploit|zero-day|CISA|critical",
+              "operator": { "type": "string", "operation": "regex" }
+            }
+          ]
+        }
+      },
+      "id": "keyword-filter",
+      "name": "Filter by Keywords",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "sortFieldsUi": {
+          "sortField": [{ "fieldName": "pubDate", "order": "descending" }]
+        }
+      },
+      "id": "sort-by-date",
+      "name": "Sort by Date",
+      "type": "n8n-nodes-base.sort",
+      "typeVersion": 1,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            { "name": "title", "value": "={{ $json.title }}" },
+            { "name": "link", "value": "={{ $json.link }}" },
+            { "name": "source", "value": "={{ $json.creator || $json.author || 'Unknown' }}" },
+            { "name": "pubDate", "value": "={{ $json.pubDate }}" },
+            { "name": "summary", "value": "={{ ($json.contentSnippet || '').substring(0, 200) + '...' }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "clean-fields",
+      "name": "Clean & Trim Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [1300, 300]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "articles",
+        "options": {}
+      },
+      "id": "aggregate",
+      "name": "Aggregate Into List",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [1500, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const articles = $input.first().json.articles;\nconst today = new Date().toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });\n\nlet html = `<h2>🔐 Security News Digest — ${today}</h2>\\n<p><strong>${articles.length} articles matched your filters</strong></p><hr/>\\n`;\n\nfor (const a of articles.slice(0, 15)) {\n  html += `<h3><a href=\"${a.link}\">${a.title}</a></h3>\\n`;\n  html += `<p><em>${a.source} | ${a.pubDate}</em></p>\\n`;\n  html += `<p>${a.summary}</p><hr/>\\n`;\n}\n\nreturn [{ json: { html, articleCount: articles.length, date: today } }];"
+      },
+      "id": "build-digest",
+      "name": "Build HTML Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1700, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "digest@yourdomain.com",
+        "toEmail": "you@yourdomain.com",
+        "subject": "=🔐 Daily Security Digest — {{ $json.articleCount }} articles ({{ $json.date }})",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "send-email",
+      "name": "Send Digest Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1900, 300],
+      "credentials": { "smtp": { "id": "YOUR_SMTP_CREDENTIAL_ID", "name": "SMTP" } }
+    }
+  ],
+  "connections": {
+    "Daily 8am Trigger": {
+      "main": [[
+        { "node": "RSS: The Hacker News", "type": "main", "index": 0 },
+        { "node": "RSS: Krebs on Security", "type": "main", "index": 0 },
+        { "node": "RSS: CISA Alerts", "type": "main", "index": 0 }
+      ]]
+    },
+    "RSS: The Hacker News": { "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 0 }]] },
+    "RSS: Krebs on Security": { "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 1 }]] },
+    "RSS: CISA Alerts": { "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 2 }]] },
+    "Merge All Feeds": { "main": [[{ "node": "Filter by Keywords", "type": "main", "index": 0 }]] },
+    "Filter by Keywords": { "main": [[{ "node": "Sort by Date", "type": "main", "index": 0 }]] },
+    "Sort by Date": { "main": [[{ "node": "Clean & Trim Fields", "type": "main", "index": 0 }]] },
+    "Clean & Trim Fields": { "main": [[{ "node": "Aggregate Into List", "type": "main", "index": 0 }]] },
+    "Aggregate Into List": { "main": [[{ "node": "Build HTML Digest", "type": "main", "index": 0 }]] },
+    "Build HTML Digest": { "main": [[{ "node": "Send Digest Email", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": {
+    "notes": "SETUP: Add SMTP credentials. Optionally swap email node for Slack node. Adjust cron for your timezone. Keywords regex in Filter node is fully customisable."
+  }
+}
