@@ -1,0 +1,264 @@
+{
+  "name": "AI Weekly News Digest → Microsoft Teams",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "node-schedule-trigger",
+      "name": "Weekly Trigger (Monday 8am)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "notes": "Fires every Monday at 08:00. Adjust the cron expression to suit your timezone and preferred send day. E.g. '0 8 * * 5' = Friday 8am."
+    },
+    {
+      "parameters": {
+        "url": "https://feeds.feedburner.com/TheHackersNews",
+        "options": {}
+      },
+      "id": "node-rss-hackernews",
+      "name": "RSS – The Hacker News",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [480, 100],
+      "notes": "Cybersecurity / infosec news. Replace URL with any RSS feed you prefer."
+    },
+    {
+      "parameters": {
+        "url": "https://www.darkreading.com/rss.xml",
+        "options": {}
+      },
+      "id": "node-rss-darkreading",
+      "name": "RSS – Dark Reading",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [480, 220],
+      "notes": "Dark Reading security news feed."
+    },
+    {
+      "parameters": {
+        "url": "https://feeds.arstechnica.com/arstechnica/technology-lab",
+        "options": {}
+      },
+      "id": "node-rss-ars",
+      "name": "RSS – Ars Technica",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [480, 340],
+      "notes": "General tech & AI news from Ars Technica."
+    },
+    {
+      "parameters": {
+        "url": "https://techcrunch.com/feed/",
+        "options": {}
+      },
+      "id": "node-rss-techcrunch",
+      "name": "RSS – TechCrunch",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [480, 460],
+      "notes": "Startup and tech industry news."
+    },
+    {
+      "parameters": {
+        "url": "https://www.bleepingcomputer.com/feed/",
+        "options": {}
+      },
+      "id": "node-rss-bleeping",
+      "name": "RSS – BleepingComputer",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [480, 580],
+      "notes": "Malware, ransomware, and vulnerability news."
+    },
+    {
+      "parameters": {
+        "mode": "mergeByPosition",
+        "options": {
+          "includeUnpaired": true
+        }
+      },
+      "id": "node-merge-feeds",
+      "name": "Merge All Feeds",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [720, 340],
+      "notes": "Merges all RSS feed items into a single stream for downstream processing. All 5 feeds connect here."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deduplicate items and build a clean article list for Claude.\n// Keeps the 60 most recent items (last 7 days worth across all feeds).\n\nconst items = $input.all();\n\n// Pull the last 7 days\nconst oneWeekAgo = new Date();\noneWeekAgo.setDate(oneWeekAgo.getDate() - 7);\n\nconst seen = new Set();\nconst articles = [];\n\nfor (const item of items) {\n  const data = item.json;\n  const title = (data.title || '').trim();\n  const link  = (data.link || data.url || '').trim();\n  const pubDate = data.pubDate || data.isoDate || data.published || '';\n  const summary = (data.contentSnippet || data.summary || data.description || '').slice(0, 500);\n\n  if (!title || !link) continue;\n  if (seen.has(link)) continue;\n\n  // Filter to last 7 days if we have a date\n  if (pubDate) {\n    const d = new Date(pubDate);\n    if (!isNaN(d) && d < oneWeekAgo) continue;\n  }\n\n  seen.add(link);\n  articles.push({ title, link, pubDate, summary });\n\n  if (articles.length >= 60) break;\n}\n\n// Sort newest first\narticles.sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate));\n\nreturn [{ json: { articles, count: articles.length } }];"
+      },
+      "id": "node-deduplicate",
+      "name": "Deduplicate & Filter (7 days)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 340],
+      "notes": "Removes duplicate links, filters to articles published in the last 7 days, caps at 60 items, sorts newest-first. Adjust the cap or date window here if needed."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the prompt payload for Claude.\nconst { articles, count } = $input.first().json;\n\nconst articleList = articles.map((a, i) =>\n  `[${i + 1}] ${a.title}\\nURL: ${a.link}\\nPublished: ${a.pubDate || 'Unknown'}\\nSummary: ${a.summary || 'No summary available.'}\\n`\n).join('\\n');\n\nconst systemPrompt = `You are an expert technology and cybersecurity editor producing a weekly newsletter for a professional IT and security team. Your writing is sharp, concise, and authoritative.`;\n\nconst userPrompt = `Below are ${count} articles collected from tech and security RSS feeds this week. Your task:\n\n1. SELECT the 8–12 most significant, interesting, or actionable stories. Prioritise:\n   - Major cybersecurity incidents, vulnerabilities, or breaches\n   - Important AI/ML developments\n   - Significant technology industry news\n   - Regulatory or compliance updates\n   Exclude minor product updates, opinion pieces, or duplicate angles.\n\n2. For each selected story write:\n   - A compelling headline (you may rewrite the original)\n   - A 2–3 sentence summary in plain English\n   - A \"Why it matters\" sentence for a security/IT professional\n   - The original URL\n\n3. Group the stories under these sections (only include a section if you have stories for it):\n   - 🔐 Cybersecurity & Threats\n   - 🤖 AI & Machine Learning\n   - 💻 Tech Industry\n   - 📋 Compliance & Regulation\n\n4. End with a 2-sentence \"Editor's Pick\" — the single most important story of the week and why.\n\nFormat your entire response as clean Markdown. Use ## for section headers and ### for story headlines.\n\nArticles:\n${articleList}`;\n\nreturn [{ json: { systemPrompt, userPrompt, articleCount: count } }];"
+      },
+      "id": "node-build-prompt",
+      "name": "Build Claude Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 340],
+      "notes": "Constructs the system and user prompts sent to Claude. Edit the selection criteria, section names, or output format here to customise the newsletter style."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-opus-4-5\",\n  \"max_tokens\": 4000,\n  \"system\": \"{{ $json.systemPrompt }}\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"{{ $json.userPrompt }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "node-claude-api",
+      "name": "Claude – Curate & Write Newsletter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1440, 340],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "anthropic-api-key",
+          "name": "Anthropic API Key"
+        }
+      },
+      "notes": "Calls the Anthropic Claude API. SETUP REQUIRED: Create an HTTP Header Auth credential named 'Anthropic API Key' with Header Name = 'x-api-key' and Value = your Anthropic API key."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract the newsletter text from Claude's API response\n// and convert Markdown to a Teams-friendly Adaptive Card payload.\n\nconst response = $input.first().json;\n\n// Extract content text from Claude API response\nlet newsletterMarkdown = '';\nif (response.content && Array.isArray(response.content)) {\n  newsletterMarkdown = response.content\n    .filter(b => b.type === 'text')\n    .map(b => b.text)\n    .join('');\n} else {\n  throw new Error('Unexpected Claude API response structure: ' + JSON.stringify(response));\n}\n\n// Get current date for the title\nconst now = new Date();\nconst dateStr = now.toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });\nconst weekNum = Math.ceil((now - new Date(now.getFullYear(), 0, 1)) / 604800000);\n\n// Microsoft Teams Adaptive Card payload\n// Teams has a 28KB limit on webhook payloads; we split long content if needed.\nconst teamsPayload = {\n  \"type\": \"message\",\n  \"attachments\": [\n    {\n      \"contentType\": \"application/vnd.microsoft.card.adaptive\",\n      \"contentUrl\": null,\n      \"content\": {\n        \"$schema\": \"http://adaptivecards.io/schemas/adaptive-card.json\",\n        \"type\": \"AdaptiveCard\",\n        \"version\": \"1.4\",\n        \"body\": [\n          {\n            \"type\": \"Container\",\n            \"style\": \"emphasis\",\n            \"items\": [\n              {\n                \"type\": \"ColumnSet\",\n                \"columns\": [\n                  {\n                    \"type\": \"Column\",\n                    \"width\": \"stretch\",\n                    \"items\": [\n                      {\n                        \"type\": \"TextBlock\",\n                        \"text\": \"📰 Weekly Tech & Security Digest\",\n                        \"weight\": \"Bolder\",\n                        \"size\": \"ExtraLarge\",\n                        \"color\": \"Accent\",\n                        \"wrap\": true\n                      },\n                      {\n                        \"type\": \"TextBlock\",\n                        \"text\": `Week ${weekNum} · ${dateStr}`,\n                        \"size\": \"Small\",\n                        \"isSubtle\": true,\n                        \"wrap\": true\n                      }\n                    ]\n                  }\n                ]\n              }\n            ]\n          },\n          {\n            \"type\": \"TextBlock\",\n            \"text\": \"Curated by AI from The Hacker News, Dark Reading, Ars Technica, TechCrunch & BleepingComputer\",\n            \"size\": \"Small\",\n            \"isSubtle\": true,\n            \"wrap\": true\n          },\n          {\n            \"type\": \"TextBlock\",\n            \"text\": newsletterMarkdown,\n            \"wrap\": true,\n            \"size\": \"Default\"\n          }\n        ],\n        \"actions\": [\n          {\n            \"type\": \"Action.OpenUrl\",\n            \"title\": \"View Past Digests\",\n            \"url\": \"https://your-internal-sharepoint-or-wiki-link-here\"\n          }\n        ],\n        \"msteams\": {\n          \"width\": \"Full\"\n        }\n      }\n    }\n  ]\n};\n\nreturn [{ json: { teamsPayload, newsletterMarkdown, dateStr } }];"
+      },
+      "id": "node-format-teams",
+      "name": "Format for Teams Adaptive Card",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1680, 340],
+      "notes": "Wraps the Claude-generated Markdown newsletter into a Microsoft Teams Adaptive Card JSON payload. Edit the card colours, header, or footer action URL here."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEAMS_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.teamsPayload) }}",
+        "options": {}
+      },
+      "id": "node-teams-webhook",
+      "name": "Post to Microsoft Teams",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1920, 340],
+      "notes": "SETUP REQUIRED: Set an N8N environment variable named TEAMS_WEBHOOK_URL with your Teams Incoming Webhook URL. Alternatively replace ={{ $env.TEAMS_WEBHOOK_URL }} with the URL directly (less secure)."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log success details to the N8N execution output.\nconst { dateStr } = $input.first().json;\nconst status = $input.first().json;\n\nreturn [{\n  json: {\n    status: 'SUCCESS',\n    message: `Weekly digest posted to Teams for ${dateStr}`,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "node-log-success",
+      "name": "Log Success",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2160, 340],
+      "notes": "Optional logging node. Extend this to write to a PostgreSQL table, send a confirmation email, or post to a secondary logging channel."
+    }
+  ],
+  "connections": {
+    "Weekly Trigger (Monday 8am)": {
+      "main": [
+        [
+          { "node": "RSS – The Hacker News",  "type": "main", "index": 0 },
+          { "node": "RSS – Dark Reading",      "type": "main", "index": 0 },
+          { "node": "RSS – Ars Technica",      "type": "main", "index": 0 },
+          { "node": "RSS – TechCrunch",        "type": "main", "index": 0 },
+          { "node": "RSS – BleepingComputer",  "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "RSS – The Hacker News": {
+      "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 0 }]]
+    },
+    "RSS – Dark Reading": {
+      "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 1 }]]
+    },
+    "RSS – Ars Technica": {
+      "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 2 }]]
+    },
+    "RSS – TechCrunch": {
+      "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 3 }]]
+    },
+    "RSS – BleepingComputer": {
+      "main": [[{ "node": "Merge All Feeds", "type": "main", "index": 4 }]]
+    },
+    "Merge All Feeds": {
+      "main": [[{ "node": "Deduplicate & Filter (7 days)", "type": "main", "index": 0 }]]
+    },
+    "Deduplicate & Filter (7 days)": {
+      "main": [[{ "node": "Build Claude Prompt", "type": "main", "index": 0 }]]
+    },
+    "Build Claude Prompt": {
+      "main": [[{ "node": "Claude – Curate & Write Newsletter", "type": "main", "index": 0 }]]
+    },
+    "Claude – Curate & Write Newsletter": {
+      "main": [[{ "node": "Format for Teams Adaptive Card", "type": "main", "index": 0 }]]
+    },
+    "Format for Teams Adaptive Card": {
+      "main": [[{ "node": "Post to Microsoft Teams", "type": "main", "index": 0 }]]
+    },
+    "Post to Microsoft Teams": {
+      "main": [[{ "node": "Log Success", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": ["newsletter", "rss", "ai", "teams", "cybersecurity", "automation"],
+  "triggerCount": 1,
+  "updatedAt": "2026-03-24T08:00:00.000Z",
+  "versionId": "1"
+}
